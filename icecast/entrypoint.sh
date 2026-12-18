@@ -6,6 +6,14 @@ if [ -z "$ICECAST_ADMIN_PASSWORD" ]; then
   export ICECAST_ADMIN_PASSWORD
 fi
 
+# envsubst ignores ${VAR:-default}, so apply defaults here (template uses plain ${VAR})
+if [ -z "$ICECAST_RELAY_PASSWORD" ]; then
+  ICECAST_RELAY_PASSWORD=$(cat /proc/sys/kernel/random/uuid | tr -d '-')
+fi
+export ICECAST_RELAY_PASSWORD
+export ICECAST_ADMIN_EMAIL="${ICECAST_ADMIN_EMAIL:-icemaster@localhost}"
+export ICECAST_HOSTNAME="${ICECAST_HOSTNAME:-localhost}"
+
 # Render base config from template
 envsubst < /etc/icecast2/icecast.xml.tmpl > /etc/icecast2/icecast.xml
 
@@ -20,7 +28,7 @@ fi
 mkdir -p /var/log/icecast2 /var/run/icecast2
 chown -R icecast2:icecast /var/log/icecast2 /var/run/icecast2 /etc/icecast2/mounts 2>/dev/null || true
 
-echo "[icecast] admin-password: $ICECAST_ADMIN_PASSWORD"
+echo "[icecast] admin-password: set (not logged)"
 echo "[icecast] hostname:       ${ICECAST_HOSTNAME:-localhost}"
 echo "[icecast] per-mount config: /etc/icecast2/mounts/mounts.xml"
 

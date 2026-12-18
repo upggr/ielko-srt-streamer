@@ -55,8 +55,7 @@ async function bootstrap() {
     if (!pw) {
       pw = randomSecret(24);
       setConfig('app_password', pw);
-      console.log(`[bootstrap] Generated APP_PASSWORD: ${pw}`);
-      console.log('[bootstrap] ⚠️  Save this password — it will not be shown again');
+      console.log('[bootstrap] Generated APP_PASSWORD (stored in the config table as app_password; not logged)');
       changed = true;
     }
     process.env.APP_PASSWORD = pw;

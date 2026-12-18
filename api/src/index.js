@@ -111,20 +111,25 @@ function startApp() {
 
   // SSO callback — exchanges short-lived token for a session, redirects to return path
   app.get('/setup', (req, res) => {
-    const token = req.query.token || '';
-    const returnTo = req.query.return || '/';
-    // Basic sanity: only allow relative paths
-    const safePath = returnTo.startsWith('/') ? returnTo : '/';
+    const token = String(req.query.token || '');
+    const returnTo = String(req.query.return || '/');
+    // Only same-site paths: a single leading slash (not //host or /\host); no backslashes or
+    // control characters (browsers drop tabs/newlines, turning "/\t/host" into "//host")
+    const safePath = /^\/(?![\/\\])/.test(returnTo) && !/[\x00-\x1f\x7f\\]/.test(returnTo) ? returnTo : '/';
+    // JSON inside <script>: neutralise </script>, <!--, & and JS line separators
+    const jsStr = (v) => JSON.stringify(v)
+      .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
     res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Authenticating...</title><style>body{background:#000;color:#0f0;font-family:monospace;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-size:13px;letter-spacing:2px;}</style></head><body><div id="msg">AUTHENTICATING...</div><script>
 (async()=>{
   const msg=document.getElementById('msg');
   try{
-    const r=await fetch('/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:${JSON.stringify(token)}})});
+    const r=await fetch('/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:${jsStr(token)}})});
     const d=await r.json();
     if(!r.ok){msg.textContent='ERROR: '+(d.error||r.status);msg.style.color='#f44';return;}
     localStorage.setItem('srt_token',d.token);
     msg.textContent='ACCESS GRANTED';
-    location.href=${JSON.stringify(safePath)};
+    location.href=${jsStr(safePath)};
   }catch(e){msg.textContent='ERROR: '+e.message;msg.style.color='#f44';}
 })();
 </script></body></html>`);
@@ -201,8 +206,12 @@ function startApp() {
     pathRewrite: { '^/whep': '' },
   }));
 
+  // Stream names are slugs ([a-z0-9_-]); anything else would be injected into the HTML below.
+  const STREAM_NAME_RE = /^[a-z0-9_-]+$/;
+
   app.get('/watch/:name', (req, res) => {
     const name = req.params.name;
+    if (!STREAM_NAME_RE.test(name)) return res.status(404).send('Not found');
     const PUBLIC_URL = process.env.PUBLIC_URL;
     const hlsUrl = `${PUBLIC_URL}/hls/${name}/index.m3u8`;
     const whepUrl = `${PUBLIC_URL}/whep/${name}/whep`;
@@ -238,6 +247,7 @@ async function tryWebRTC(){
   app.get('/embed/:name', (req, res) => {
     const PUBLIC_URL = process.env.PUBLIC_URL;
     const name = req.params.name;
+    if (!STREAM_NAME_RE.test(name)) return res.status(404).send('Not found');
     const hlsUrl = `${PUBLIC_URL}/hls/${name}/index.m3u8`;
     res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#000}video{width:100%;height:100vh;display:block}</style><script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script></head><body><video id="v" controls autoplay muted playsinline></video><script>const v=document.getElementById('v');if(Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource('${hlsUrl}');h.attachMedia(v);h.on(Hls.Events.MANIFEST_PARSED,()=>v.play())}else if(v.canPlayType('application/vnd.apple.mpegurl')){v.src='${hlsUrl}';v.play()}</script></body></html>`);
   });

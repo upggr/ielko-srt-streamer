@@ -9,7 +9,32 @@ const { requireAuth } = require('../middleware/auth');
 
 const router = Router();
 
+// Per-IP limit on password attempts: 10 failures per 15 minutes.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 10;
+const loginFails = new Map(); // ip -> { count, resetAt }
+function loginBlocked(ip) {
+  const e = loginFails.get(ip);
+  if (!e) return false;
+  if (Date.now() > e.resetAt) { loginFails.delete(ip); return false; }
+  return e.count >= LOGIN_MAX_FAILS;
+}
+function noteLoginFail(ip) {
+  const now = Date.now();
+  const e = loginFails.get(ip);
+  if (!e || now > e.resetAt) loginFails.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  else e.count++;
+  if (loginFails.size > 10000) {
+    for (const [k, v] of loginFails) if (now > v.resetAt) loginFails.delete(k);
+  }
+}
+
 router.post('/login', (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (loginBlocked(ip)) {
+    res.status(429).json({ error: 'Too many attempts, try again later' });
+    return;
+  }
   const { password } = req.body;
   const appPassword = process.env.APP_PASSWORD || '';
   if (!password || typeof password !== 'string') {
@@ -20,7 +45,8 @@ router.post('/login', (req, res) => {
   const provided = Buffer.from(password.padEnd(appPassword.length, '\0'));
   let match = false;
   try { match = crypto.timingSafeEqual(expected, provided) && password.length === appPassword.length; } catch {}
-  if (!match) { res.status(401).json({ error: 'Invalid password' }); return; }
+  if (!match) { noteLoginFail(ip); res.status(401).json({ error: 'Invalid password' }); return; }
+  loginFails.delete(ip);
 
   const token = uuidv4();
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().replace('T', ' ').split('.')[0];
